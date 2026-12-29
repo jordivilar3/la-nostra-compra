@@ -1,4 +1,4 @@
-const CACHE_NAME = 'la-nostra-compra-v1';
+const CACHE_NAME = 'la-nostra-compra-v2';
 const APP_SHELL = [
   './',
   './index.html',

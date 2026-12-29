@@ -201,6 +201,26 @@
   let syncErrorMsg = '';
 
   let items = [];
+  let trips = [];
+  let historyItems = [];
+  let historyTablesReady = true;
+  let activeTab = 'list'; // 'list' | 'history'
+  let historyPeriod = 'month'; // 'month' | '3m' | 'all'
+  const expandedTripIds = new Set();
+
+  const HISTORY_LOCAL_KEY = 'la_nostra_compra_history_v2';
+  const DEFAULT_SUPERMARKETS = [
+    'Bonpreu / Esclat',
+    'Mercadona',
+    'Lidl',
+    'Ametller',
+    'Caprabo',
+    'Carrefour',
+    'Condis',
+    'Aldi',
+    'Veritas',
+  ];
+
   let names = { a: prefs.names?.a || 'Jo', b: prefs.names?.b || 'Parella' };
   let activePerson = prefs.activePerson === 'b' ? 'b' : 'a';
   let filter = ['all', 'pending', 'done'].includes(prefs.filter) ? prefs.filter : 'all';
@@ -221,6 +241,13 @@
     btnBannerConnect: document.getElementById('btn-banner-connect'),
     progressWrap: document.getElementById('progress-wrap'),
     progressBar: document.getElementById('progress-bar'),
+    tabList: document.getElementById('tab-list'),
+    tabHistory: document.getElementById('tab-history'),
+    tabListBadge: document.getElementById('tab-list-badge'),
+    tabHistoryBadge: document.getElementById('tab-history-badge'),
+    viewList: document.getElementById('view-list'),
+    viewHistory: document.getElementById('view-history'),
+    historyContent: document.getElementById('history-content'),
     searchWrap: document.getElementById('search-wrap'),
     searchInput: document.getElementById('search-input'),
     btnToggleSearch: document.getElementById('btn-toggle-search'),
@@ -234,12 +261,13 @@
     unitInput: document.getElementById('unit-input'),
     personSwitcher: document.getElementById('person-switcher'),
     autoCatHint: document.getElementById('auto-cat-hint'),
+    btnMarkAll: document.getElementById('btn-mark-all'),
     btnGroupToggle: document.getElementById('btn-group-toggle'),
     groupToggleLabel: document.getElementById('group-toggle-label'),
     listContainer: document.getElementById('list-container'),
     boughtActions: document.getElementById('bought-actions'),
     boughtSummary: document.getElementById('bought-summary'),
-    btnClearBought: document.getElementById('btn-clear-bought'),
+    btnFinishTrip: document.getElementById('btn-finish-trip'),
     btnToggleHabituals: document.getElementById('btn-toggle-habituals'),
     habitualsChevron: document.getElementById('habituals-chevron'),
     habitualsList: document.getElementById('habituals-list'),
@@ -250,6 +278,17 @@
     toastUndo: document.getElementById('toast-undo'),
     btnShare: document.getElementById('btn-share'),
     btnSettings: document.getElementById('btn-settings'),
+    // Checkout modal
+    checkoutForm: document.getElementById('checkout-form'),
+    coSummaryBox: document.getElementById('co-summary-box'),
+    coSuperChips: document.getElementById('co-super-chips'),
+    coSupermarket: document.getElementById('co-supermarket'),
+    coSuperReq: document.getElementById('co-super-req'),
+    coSuperOpt: document.getElementById('co-super-opt'),
+    coAmount: document.getElementById('co-amount'),
+    coError: document.getElementById('co-error'),
+    btnCoSave: document.getElementById('btn-co-save'),
+    btnCoDeleteOnly: document.getElementById('btn-co-delete-only'),
     // Supabase modal
     supabaseForm: document.getElementById('supabase-form'),
     sbUrl: document.getElementById('sb-url'),
@@ -320,6 +359,53 @@
     const sample = createSampleItems('local');
     saveJson(LOCAL_STORAGE_KEY, sample);
     return sample;
+  }
+
+  function loadLocalHistory() {
+    const stored = loadJson(HISTORY_LOCAL_KEY, null);
+    if (stored && Array.isArray(stored.trips) && Array.isArray(stored.items)) {
+      return stored;
+    }
+    return { trips: [], items: [] };
+  }
+
+  function saveLocalHistory() {
+    saveJson(HISTORY_LOCAL_KEY, { trips, items: historyItems });
+  }
+
+  function sortTrips(arr) {
+    return arr.sort((a, b) => new Date(b.purchased_at) - new Date(a.purchased_at));
+  }
+
+  function formatEuro(val) {
+    if (val === null || val === undefined || Number.isNaN(Number(val))) return '—';
+    return new Intl.NumberFormat('ca-ES', {
+      style: 'currency',
+      currency: 'EUR',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(Number(val));
+  }
+
+  function formatTripDate(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('ca-ES', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d);
+  }
+
+  function parseDecimalAmount(raw) {
+    const cleaned = String(raw || '').trim().replace(/\s+/g, '').replace(',', '.');
+    if (!cleaned) return { empty: true, valid: true, value: null };
+    if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return { empty: false, valid: false, value: null };
+    const num = Number(cleaned);
+    if (!Number.isFinite(num) || num < 0) return { empty: false, valid: false, value: null };
+    return { empty: false, valid: true, value: Math.round(num * 100) / 100 };
   }
 
   // Toast / Undo
@@ -471,6 +557,7 @@
       }
 
       subscribeRealtime(listCode);
+      await fetchHistoryFromSupabase(client, listCode);
       setSyncStatus('live', 'En directe');
       renderAll();
       if (showSuccessToast) {
@@ -488,9 +575,46 @@
       }
       mode = 'local';
       items = loadLocalItems();
+      const lh = loadLocalHistory();
+      trips = sortTrips(lh.trips);
+      historyItems = lh.items;
       setSyncStatus('error', 'Error Supabase', friendly);
       renderAll();
       return { ok: false, error: friendly };
+    }
+  }
+
+  async function fetchHistoryFromSupabase(client, listCode) {
+    if (!client || !listCode) return;
+    try {
+      const [tripsRes, histItemsRes] = await Promise.all([
+        client
+          .from('purchase_trips')
+          .select('*')
+          .eq('list_code', listCode)
+          .order('purchased_at', { ascending: false })
+          .limit(200),
+        client
+          .from('purchase_history_items')
+          .select('*')
+          .eq('list_code', listCode)
+          .order('purchased_at', { ascending: false })
+          .limit(1500),
+      ]);
+
+      if (tripsRes.error || histItemsRes.error) {
+        const msg = (tripsRes.error?.message || histItemsRes.error?.message || '').toLowerCase();
+        if (msg.includes('does not exist') || msg.includes('could not find the table') || msg.includes('pgrst205')) {
+          historyTablesReady = false;
+        }
+        return;
+      }
+
+      historyTablesReady = true;
+      trips = Array.isArray(tripsRes.data) ? sortTrips(tripsRes.data) : [];
+      historyItems = Array.isArray(histItemsRes.data) ? histItemsRes.data : [];
+    } catch {
+      // Manté l'estat anterior si falla puntualment
     }
   }
 
@@ -552,6 +676,57 @@
           }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'purchase_trips',
+          filter: `list_code=eq.${listCode}`,
+        },
+        (payload) => {
+          const ev = payload.eventType;
+          if (ev === 'INSERT' && payload.new) {
+            const idx = trips.findIndex((t) => t.id === payload.new.id);
+            if (idx === -1) trips.unshift(payload.new);
+            else trips[idx] = payload.new;
+            sortTrips(trips);
+            historyTablesReady = true;
+            renderTabBadges();
+            if (activeTab === 'history') renderHistory();
+          } else if (ev === 'UPDATE' && payload.new) {
+            const idx = trips.findIndex((t) => t.id === payload.new.id);
+            if (idx !== -1) trips[idx] = payload.new;
+            if (activeTab === 'history') renderHistory();
+          } else if (ev === 'DELETE' && payload.old?.id) {
+            trips = trips.filter((t) => t.id !== payload.old.id);
+            historyItems = historyItems.filter((hi) => hi.trip_id !== payload.old.id);
+            renderTabBadges();
+            if (activeTab === 'history') renderHistory();
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'purchase_history_items',
+          filter: `list_code=eq.${listCode}`,
+        },
+        (payload) => {
+          const ev = payload.eventType;
+          if (ev === 'INSERT' && payload.new) {
+            if (!historyItems.some((hi) => hi.id === payload.new.id)) {
+              historyItems.unshift(payload.new);
+            }
+            if (activeTab === 'history') renderHistory();
+          } else if (ev === 'DELETE' && payload.old?.id) {
+            historyItems = historyItems.filter((hi) => hi.id !== payload.old.id);
+            if (activeTab === 'history') renderHistory();
+          }
+        }
+      )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           setSyncStatus('live', 'En directe');
@@ -569,6 +744,7 @@
         .select('*')
         .eq('list_code', sbConfig.listCode)
         .order('created_at', { ascending: false });
+      await fetchHistoryFromSupabase(sbClient, sbConfig.listCode);
       if (!error && Array.isArray(rows)) {
         items = sortItems(rows);
         renderAll();
@@ -648,12 +824,25 @@
       el.progressBar.style.width = `${Math.round((done / total) * 100)}%`;
     }
 
+    el.btnMarkAll.classList.toggle('hidden', pending === 0);
+
     if (done > 0) {
       el.boughtActions.classList.remove('hidden');
       el.boughtSummary.textContent = `${done} ${done === 1 ? 'producte comprat' : 'productes comprats'}`;
     } else {
       el.boughtActions.classList.add('hidden');
     }
+
+    renderTabBadges();
+  }
+
+  function renderTabBadges() {
+    const pending = items.filter((i) => !i.bought).length;
+    el.tabListBadge.textContent = String(pending);
+    el.tabListBadge.classList.toggle('hidden', pending === 0);
+
+    el.tabHistoryBadge.textContent = String(trips.length);
+    el.tabHistoryBadge.classList.toggle('hidden', trips.length === 0);
   }
 
   function getFilteredItems() {
@@ -830,6 +1019,528 @@
     renderFilters();
     renderList();
     renderHabituals();
+    renderTabBadges();
+    if (activeTab === 'history') renderHistory();
+  }
+
+  function setActiveTab(tab) {
+    activeTab = tab === 'history' ? 'history' : 'list';
+    el.tabList.classList.toggle('active', activeTab === 'list');
+    el.tabHistory.classList.toggle('active', activeTab === 'history');
+    el.viewList.classList.toggle('hidden', activeTab !== 'list');
+    el.viewHistory.classList.toggle('hidden', activeTab !== 'history');
+    if (activeTab === 'history') {
+      renderHistory();
+      if (mode === 'supabase' && sbClient && sbConfig.listCode) {
+        fetchHistoryFromSupabase(sbClient, sbConfig.listCode).then(() => {
+          renderTabBadges();
+          if (activeTab === 'history') renderHistory();
+        });
+      }
+    }
+  }
+
+  async function markAllPendingAsBought() {
+    const pending = items.filter((i) => !i.bought);
+    if (pending.length === 0) return;
+    const pendingIds = pending.map((i) => i.id);
+    pending.forEach((i) => { i.bought = true; });
+    renderAll();
+
+    showToast(`${pending.length} ${pending.length === 1 ? 'marcat com a comprat' : 'marcats com a comprats'}!`, async () => {
+      pendingIds.forEach((id) => {
+        const it = items.find((x) => x.id === id);
+        if (it) it.bought = false;
+      });
+      renderAll();
+      if (mode === 'supabase' && sbClient) {
+        await sbClient.from('shopping_items').update({ bought: false }).in('id', pendingIds);
+      } else {
+        saveLocalItems();
+      }
+    });
+
+    if (mode === 'supabase' && sbClient) {
+      const { error } = await sbClient.from('shopping_items').update({ bought: true }).in('id', pendingIds);
+      if (error) {
+        pendingIds.forEach((id) => {
+          const it = items.find((x) => x.id === id);
+          if (it) it.bought = false;
+        });
+        renderAll();
+        showToast('Error actualitzant els productes a Supabase');
+      }
+    } else {
+      saveLocalItems();
+    }
+  }
+
+  function getKnownSupermarkets() {
+    const map = new Map();
+    for (const s of DEFAULT_SUPERMARKETS) map.set(normalize(s), s);
+    for (const t of trips) {
+      const name = String(t.supermarket || '').trim();
+      if (name && !map.has(normalize(name))) {
+        map.set(normalize(name), name);
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  function updateCheckoutRequirementUI() {
+    const hasAmount = el.coAmount.value.trim().length > 0;
+    el.coSuperReq.classList.toggle('hidden', !hasAmount);
+    el.coSuperOpt.classList.toggle('hidden', hasAmount);
+    if (!hasAmount || el.coSupermarket.value.trim()) {
+      el.coSupermarket.classList.remove('invalid');
+    }
+  }
+
+  function renderCheckoutSuperChips() {
+    const currentNorm = normalize(el.coSupermarket.value);
+    const list = getKnownSupermarkets();
+    el.coSuperChips.innerHTML = list
+      .map(
+        (name) =>
+          `<button type="button" data-super-chip="${escapeHtml(name)}" class="super-chip ${
+            currentNorm && normalize(name) === currentNorm ? 'selected' : ''
+          }">${escapeHtml(name)}</button>`
+      )
+      .join('');
+
+    el.coSuperChips.querySelectorAll('[data-super-chip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const picked = btn.dataset.superChip;
+        if (normalize(el.coSupermarket.value) === normalize(picked)) {
+          el.coSupermarket.value = '';
+        } else {
+          el.coSupermarket.value = picked;
+        }
+        el.coSupermarket.classList.remove('invalid');
+        el.coError.classList.add('hidden');
+        renderCheckoutSuperChips();
+      });
+    });
+  }
+
+  function openCheckoutModal() {
+    const bought = items.filter((i) => i.bought);
+    if (bought.length === 0) return;
+
+    el.coSummaryBox.textContent = `Es desaran ${bought.length} ${
+      bought.length === 1 ? 'producte comprat' : 'productes comprats'
+    } a l’històric i s’esborraran de la llista activa.`;
+    el.coSupermarket.value = '';
+    el.coAmount.value = '';
+    el.coSupermarket.classList.remove('invalid');
+    el.coError.classList.add('hidden');
+    updateCheckoutRequirementUI();
+    renderCheckoutSuperChips();
+    openModal('modal-checkout');
+  }
+
+  async function savePurchaseTrip({ supermarket, totalAmount }) {
+    const bought = items.filter((i) => i.bought);
+    if (bought.length === 0) return { ok: false, error: 'No hi ha productes comprats.' };
+
+    const nowIso = new Date().toISOString();
+    const trip = {
+      id: makeUuid(),
+      list_code: mode === 'supabase' ? sbConfig.listCode : 'local',
+      supermarket: supermarket || null,
+      total_amount: totalAmount,
+      items_count: bought.length,
+      purchased_by: activePerson,
+      purchased_at: nowIso,
+    };
+
+    const archivedRows = bought.map((b) => ({
+      id: makeUuid(),
+      trip_id: trip.id,
+      list_code: trip.list_code,
+      name: b.name,
+      qty: b.qty,
+      unit: b.unit || '',
+      category: b.category || 'altres',
+      added_by: b.added_by || 'a',
+      purchased_at: nowIso,
+    }));
+
+    if (mode === 'supabase' && sbClient) {
+      const { error: tripErr } = await sbClient.from('purchase_trips').insert(trip);
+      if (tripErr) {
+        const msg = (tripErr.message || '').toLowerCase();
+        if (msg.includes('does not exist') || msg.includes('could not find the table') || msg.includes('pgrst205')) {
+          historyTablesReady = false;
+          return {
+            ok: false,
+            error: 'Encara falten les taules d’històric a Supabase. Executa supabase_history_migration.sql a l’SQL Editor (només 1 cop).',
+          };
+        }
+        return { ok: false, error: tripErr.message || 'No s’ha pogut desar la compra.' };
+      }
+
+      const { error: itemsErr } = await sbClient.from('purchase_history_items').insert(archivedRows);
+      if (itemsErr) {
+        return { ok: false, error: itemsErr.message || 'No s’han pogut arxivar els productes.' };
+      }
+
+      const ids = bought.map((b) => b.id);
+      const { error: delErr } = await sbClient.from('shopping_items').delete().in('id', ids);
+      if (delErr) {
+        return { ok: false, error: 'Compra desada, però no s’han pogut netejar els productes comprats.' };
+      }
+
+      historyTablesReady = true;
+    }
+
+    trips.unshift(trip);
+    sortTrips(trips);
+    historyItems = [...archivedRows, ...historyItems];
+    items = items.filter((i) => !i.bought);
+    expandedTripIds.add(trip.id);
+
+    if (mode !== 'supabase') {
+      saveLocalItems();
+      saveLocalHistory();
+    }
+
+    renderAll();
+    return { ok: true, trip };
+  }
+
+  async function deleteTrip(tripId) {
+    const idx = trips.findIndex((t) => t.id === tripId);
+    if (idx === -1) return;
+    const removedTrip = trips[idx];
+    const removedItems = historyItems.filter((hi) => hi.trip_id === tripId);
+
+    trips = trips.filter((t) => t.id !== tripId);
+    historyItems = historyItems.filter((hi) => hi.trip_id !== tripId);
+    expandedTripIds.delete(tripId);
+    renderTabBadges();
+    renderHistory();
+
+    if (mode === 'supabase' && sbClient) {
+      const { error } = await sbClient.from('purchase_trips').delete().eq('id', tripId);
+      if (error) {
+        trips.splice(Math.min(idx, trips.length), 0, removedTrip);
+        historyItems = [...removedItems, ...historyItems];
+        renderTabBadges();
+        renderHistory();
+        showToast('Error esborrant la compra de Supabase');
+        return;
+      }
+      showToast('Compra esborrada de l’històric');
+    } else {
+      saveLocalHistory();
+      showToast('Compra esborrada de l’històric', () => {
+        trips.splice(Math.min(idx, trips.length), 0, removedTrip);
+        historyItems = [...removedItems, ...historyItems];
+        saveLocalHistory();
+        renderTabBadges();
+        renderHistory();
+      });
+    }
+  }
+
+  function getPeriodTrips() {
+    const now = new Date();
+    if (historyPeriod === 'month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+      return trips.filter((t) => new Date(t.purchased_at).getTime() >= start);
+    }
+    if (historyPeriod === '3m') {
+      const start = now.getTime() - 90 * 24 * 3600 * 1000;
+      return trips.filter((t) => new Date(t.purchased_at).getTime() >= start);
+    }
+    return [...trips];
+  }
+
+  function renderHistory() {
+    if (mode === 'supabase' && !historyTablesReady) {
+      el.historyContent.innerHTML = `
+        <div class="stats-card" style="display:flex;flex-direction:column;gap:12px;">
+          <h2 class="stats-card-title" style="margin:0;">Activa l’històric a Supabase</h2>
+          <p style="margin:0;font-size:0.84rem;color:var(--text-muted);line-height:1.5;">
+            Només cal executar el fitxer <code>supabase_history_migration.sql</code> un sol cop a l’<strong>SQL Editor</strong> de Supabase per crear les taules de compres, supermercats i imports.
+          </p>
+          <button id="btn-retry-history" type="button" class="btn-primary btn-full" style="height:40px;">
+            Tornar a comprovar
+          </button>
+        </div>
+      `;
+      const retryBtn = document.getElementById('btn-retry-history');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', async () => {
+          retryBtn.disabled = true;
+          retryBtn.textContent = 'Comprovant...';
+          await fetchHistoryFromSupabase(sbClient, sbConfig.listCode);
+          renderTabBadges();
+          renderHistory();
+          if (historyTablesReady) showToast('Històric activat!');
+        });
+      }
+      return;
+    }
+
+    const periodTrips = getPeriodTrips();
+    const tripIdSet = new Set(periodTrips.map((t) => t.id));
+    const periodItems = historyItems.filter((hi) => tripIdSet.has(hi.trip_id));
+
+    const periodBarHtml = `
+      <div class="period-bar">
+        <div class="filter-bar">
+          <button type="button" data-period="month" class="filter-pill ${historyPeriod === 'month' ? 'active' : ''}">Aquest mes</button>
+          <button type="button" data-period="3m" class="filter-pill ${historyPeriod === '3m' ? 'active' : ''}">3 mesos</button>
+          <button type="button" data-period="all" class="filter-pill ${historyPeriod === 'all' ? 'active' : ''}">Tot</button>
+        </div>
+      </div>
+    `;
+
+    if (trips.length === 0) {
+      el.historyContent.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">🧾</div>
+          <p class="empty-title">Encara no hi ha cap compra desada</p>
+          <p class="empty-desc">Quan vagis al súper i marquis els productes com a comprats, prem <strong>Desar compra</strong> per guardar-la aquí amb supermercat i import opcional.</p>
+        </div>
+      `;
+      return;
+    }
+
+    // Estadístiques
+    const tripsWithAmount = periodTrips.filter((t) => t.total_amount !== null && t.total_amount !== undefined);
+    const totalSpent = tripsWithAmount.reduce((sum, t) => sum + Number(t.total_amount || 0), 0);
+    const avgSpent = tripsWithAmount.length > 0 ? totalSpent / tripsWithAmount.length : null;
+
+    // Agrupació per supermercat
+    const superMap = new Map();
+    for (const t of periodTrips) {
+      const label = (t.supermarket || '').trim() || 'Sense supermercat';
+      const cur = superMap.get(label) || { name: label, spent: 0, visits: 0, ratedVisits: 0 };
+      cur.visits += 1;
+      if (t.total_amount !== null && t.total_amount !== undefined) {
+        cur.spent += Number(t.total_amount || 0);
+        cur.ratedVisits += 1;
+      }
+      superMap.set(label, cur);
+    }
+    const superStats = Array.from(superMap.values()).sort((a, b) => {
+      if (b.spent !== a.spent) return b.spent - a.spent;
+      return b.visits - a.visits;
+    });
+    const maxSpent = Math.max(0, ...superStats.map((s) => s.spent));
+    const maxVisits = Math.max(1, ...superStats.map((s) => s.visits));
+
+    // Productes més comprats
+    const freqMap = new Map();
+    for (const hi of periodItems) {
+      const key = normalize(hi.name);
+      if (!key) continue;
+      const cur = freqMap.get(key) || { name: hi.name, count: 0, category: hi.category, unit: hi.unit };
+      cur.count += 1;
+      freqMap.set(key, cur);
+    }
+    const topProducts = Array.from(freqMap.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
+    const statsHtml =
+      periodTrips.length === 0
+        ? `
+          <div class="empty-state">
+            <div class="empty-icon">📅</div>
+            <p class="empty-title">Cap compra en aquest període</p>
+            <p class="empty-desc">Prova de seleccionar <strong>3 mesos</strong> o <strong>Tot</strong> per veure les compres anteriors.</p>
+          </div>
+        `
+        : `
+          <div class="stats-grid">
+            <div class="stat-card">
+              <div class="stat-label">Total gastat</div>
+              <div class="stat-value">${tripsWithAmount.length > 0 ? formatEuro(totalSpent) : '—'}</div>
+              <div class="stat-sub">${tripsWithAmount.length} ${tripsWithAmount.length === 1 ? 'tiquet amb import' : 'tiquets amb import'}</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Compres</div>
+              <div class="stat-value">${periodTrips.length}</div>
+              <div class="stat-sub">${periodItems.length} productes</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Mitjana</div>
+              <div class="stat-value">${avgSpent !== null ? formatEuro(avgSpent) : '—'}</div>
+              <div class="stat-sub">per tiquet</div>
+            </div>
+          </div>
+
+          <section class="stats-card">
+            <h2 class="stats-card-title">
+              <span>Per supermercat</span>
+              <span style="font-size:0.74rem;font-weight:500;color:var(--text-muted);">${superStats.length} ${superStats.length === 1 ? 'lloc' : 'llocs'}</span>
+            </h2>
+            <div class="super-bars">
+              ${superStats
+                .map((s) => {
+                  const pct = maxSpent > 0 && s.spent > 0 ? Math.round((s.spent / maxSpent) * 100) : Math.round((s.visits / maxVisits) * 100);
+                  const rightTxt = s.ratedVisits > 0 ? formatEuro(s.spent) : `${s.visits} ${s.visits === 1 ? 'visita' : 'visites'}`;
+                  const shareTxt = totalSpent > 0 && s.spent > 0 ? ` · ${Math.round((s.spent / totalSpent) * 100)}%` : '';
+                  return `
+                    <div class="super-bar-row">
+                      <div class="super-bar-top">
+                        <span class="super-bar-name">
+                          <span>${escapeHtml(s.name)}</span>
+                          <span class="super-bar-meta">(${s.visits} ${s.visits === 1 ? 'compra' : 'compres'}${shareTxt})</span>
+                        </span>
+                        <span class="super-bar-amount">${rightTxt}</span>
+                      </div>
+                      <div class="super-bar-track">
+                        <div class="super-bar-fill" style="width:${pct}%;${s.name === 'Sense supermercat' ? 'opacity:0.45;' : ''}"></div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          </section>
+
+          ${
+            topProducts.length > 0
+              ? `
+            <section class="stats-card">
+              <h2 class="stats-card-title">
+                <span>Més comprats</span>
+                <span style="font-size:0.74rem;font-weight:500;color:var(--text-muted);">1 toc per afegir</span>
+              </h2>
+              <div class="freq-chips">
+                ${topProducts
+                  .map(
+                    (p) => `
+                  <button type="button" data-readd-name="${escapeHtml(p.name)}" data-readd-cat="${escapeHtml(p.category || 'altres')}" data-readd-unit="${escapeHtml(p.unit || '')}" class="hab-chip">
+                    <span>+</span>
+                    <span>${escapeHtml(p.name)}</span>
+                    <span style="color:var(--text-muted);font-size:0.72rem;">×${p.count}</span>
+                  </button>
+                `
+                  )
+                  .join('')}
+              </div>
+            </section>
+          `
+              : ''
+          }
+
+          <section class="trips-list">
+            ${periodTrips
+              .map((t) => {
+                const isOpen = expandedTripIds.has(t.id);
+                const tItems = historyItems.filter((hi) => hi.trip_id === t.id);
+                const personName = t.purchased_by === 'b' ? (names.b || 'Parella') : (names.a || 'Jo');
+                const hasSuper = Boolean((t.supermarket || '').trim());
+                const hasAmount = t.total_amount !== null && t.total_amount !== undefined;
+                return `
+                  <article class="trip-card ${isOpen ? 'open' : ''}">
+                    <button type="button" data-toggle-trip="${escapeHtml(t.id)}" class="trip-head">
+                      <div class="trip-head-left">
+                        <div class="trip-title-row">
+                          <span class="trip-super-badge ${hasSuper ? '' : 'empty'}">
+                            ${hasSuper ? escapeHtml(t.supermarket) : 'Sense supermercat'}
+                          </span>
+                          <span class="trip-date">${escapeHtml(formatTripDate(t.purchased_at))}</span>
+                        </div>
+                        <span class="trip-date">${tItems.length || t.items_count} ${(tItems.length || t.items_count) === 1 ? 'producte' : 'productes'} · ${escapeHtml(personName)}</span>
+                      </div>
+                      <div class="trip-head-right">
+                        <span class="trip-amount ${hasAmount ? '' : 'none'}">${hasAmount ? formatEuro(t.total_amount) : 'Sense import'}</span>
+                        <svg class="trip-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="m6 9 6 6 6-6"/>
+                        </svg>
+                      </div>
+                    </button>
+                    ${
+                      isOpen
+                        ? `
+                      <div class="trip-body">
+                        <ul class="trip-items-ul">
+                          ${tItems
+                            .map((ti) => {
+                              const qtyTxt = ti.unit ? `${ti.qty} ${ti.unit}` : ti.qty > 1 ? `×${ti.qty}` : '';
+                              const cat = getCategory(ti.category);
+                              return `
+                                <li class="trip-item-li">
+                                  <span class="trip-item-name">${cat.emoji} ${escapeHtml(ti.name)}${qtyTxt ? ` <span style="color:var(--text-muted);font-size:0.75rem;">(${escapeHtml(qtyTxt)})</span>` : ''}</span>
+                                  <button type="button" data-readd-name="${escapeHtml(ti.name)}" data-readd-cat="${escapeHtml(ti.category || 'altres')}" data-readd-unit="${escapeHtml(ti.unit || '')}" data-readd-qty="${ti.qty || 1}" class="trip-readd-btn">+ Afegir</button>
+                                </li>
+                              `;
+                            })
+                            .join('')}
+                        </ul>
+                        <div class="trip-actions">
+                          <button type="button" data-readd-trip="${escapeHtml(t.id)}" class="btn-secondary" style="height:32px;font-size:0.78rem;">Afegir tota a la llista</button>
+                          <button type="button" data-delete-trip="${escapeHtml(t.id)}" class="btn-danger-soft" style="height:32px;font-size:0.78rem;">Esborrar registre</button>
+                        </div>
+                      </div>
+                    `
+                        : ''
+                    }
+                  </article>
+                `;
+              })
+              .join('')}
+          </section>
+        `;
+
+    el.historyContent.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px;">${periodBarHtml}${statsHtml}</div>`;
+
+    // Wire events
+    el.historyContent.querySelectorAll('[data-period]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        historyPeriod = btn.dataset.period;
+        renderHistory();
+      });
+    });
+
+    el.historyContent.querySelectorAll('[data-toggle-trip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.toggleTrip;
+        if (expandedTripIds.has(id)) expandedTripIds.delete(id);
+        else expandedTripIds.add(id);
+        renderHistory();
+      });
+    });
+
+    el.historyContent.querySelectorAll('[data-readd-name]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        addItem({
+          name: btn.dataset.readdName,
+          qty: Number(btn.dataset.readdQty) || 1,
+          unit: btn.dataset.readdUnit || '',
+          category: btn.dataset.readdCat || 'altres',
+        });
+      });
+    });
+
+    el.historyContent.querySelectorAll('[data-readd-trip]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tItems = historyItems.filter((hi) => hi.trip_id === btn.dataset.readdTrip);
+        for (const ti of tItems) {
+          await addItem({
+            name: ti.name,
+            qty: Number(ti.qty) || 1,
+            unit: ti.unit || '',
+            category: ti.category || 'altres',
+          });
+        }
+        setActiveTab('list');
+        showToast(`${tItems.length} productes tornats a afegir!`);
+      });
+    });
+
+    el.historyContent.querySelectorAll('[data-delete-trip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        deleteTrip(btn.dataset.deleteTrip);
+      });
+    });
   }
 
   // Operacions CRUD (optimistes + Supabase)
@@ -1185,6 +1896,10 @@
     sbConfig.key = fileCfg.SUPABASE_KEY || '';
     sbConfig.listCode = '';
     items = loadLocalItems();
+    const lh = loadLocalHistory();
+    trips = sortTrips(lh.trips);
+    historyItems = lh.items;
+    historyTablesReady = true;
     setSyncStatus('local', 'Mode local');
     renderAll();
     closeModal('modal-supabase');
@@ -1255,7 +1970,69 @@
     renderList();
   });
 
-  el.btnClearBought.addEventListener('click', clearBought);
+  el.tabList.addEventListener('click', () => setActiveTab('list'));
+  el.tabHistory.addEventListener('click', () => setActiveTab('history'));
+  el.btnMarkAll.addEventListener('click', markAllPendingAsBought);
+  el.btnFinishTrip.addEventListener('click', openCheckoutModal);
+
+  el.coAmount.addEventListener('input', () => {
+    updateCheckoutRequirementUI();
+    el.coError.classList.add('hidden');
+  });
+
+  el.coSupermarket.addEventListener('input', () => {
+    el.coSupermarket.classList.remove('invalid');
+    el.coError.classList.add('hidden');
+    renderCheckoutSuperChips();
+  });
+
+  el.btnCoDeleteOnly.addEventListener('click', () => {
+    closeModal('modal-checkout');
+    clearBought();
+  });
+
+  el.checkoutForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    el.coError.classList.add('hidden');
+    el.coSupermarket.classList.remove('invalid');
+
+    const supermarket = el.coSupermarket.value.trim();
+    const parsed = parseDecimalAmount(el.coAmount.value);
+
+    if (!parsed.valid) {
+      el.coError.textContent = 'Introdueix un import vàlid (ex: 48,75).';
+      el.coError.classList.remove('hidden');
+      el.coAmount.focus();
+      return;
+    }
+
+    if (parsed.value !== null && !supermarket) {
+      el.coError.textContent = 'Si introdueixes l’import total, cal indicar el supermercat.';
+      el.coError.classList.remove('hidden');
+      el.coSupermarket.classList.add('invalid');
+      el.coSupermarket.focus();
+      return;
+    }
+
+    el.btnCoSave.disabled = true;
+    el.btnCoSave.textContent = 'Desant compra...';
+
+    const res = await savePurchaseTrip({
+      supermarket,
+      totalAmount: parsed.value,
+    });
+
+    el.btnCoSave.disabled = false;
+    el.btnCoSave.textContent = 'Desar compra i netejar comprats';
+
+    if (res.ok) {
+      closeModal('modal-checkout');
+      showToast('Compra desada a l’històric!');
+    } else {
+      el.coError.textContent = res.error;
+      el.coError.classList.remove('hidden');
+    }
+  });
 
   el.btnToggleSearch.addEventListener('click', () => {
     const isHidden = el.searchWrap.classList.contains('hidden');
@@ -1485,6 +2262,9 @@
     } else {
       mode = 'local';
       items = loadLocalItems();
+      const lh = loadLocalHistory();
+      trips = sortTrips(lh.trips);
+      historyItems = lh.items;
       setSyncStatus('local', 'Mode local');
       renderAll();
     }
