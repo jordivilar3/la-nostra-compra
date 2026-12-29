@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Llista de la compra compartida i sincronitzada en temps real amb Supabase." />
+  <meta name="theme-color" content="#2f6f4e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="La Compra" />
+  <title>La Nostra Compra</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/>
+            <path d="M3 6h18"/>
+            <path d="M16 10a4 4 0 0 1-8 0"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="app-title">La Nostra Compra</h1>
+          <div class="status-line">
+            <span id="subtitle-status">0 productes pendents</span>
+            <button id="btn-sync-pill" type="button" class="sync-pill" title="Configurar sincronització amb Supabase">
+              <span class="sync-dot"></span>
+              <span id="sync-label">Mode local</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btn-toggle-search" type="button" class="icon-btn" title="Cercar" aria-label="Cercar productes">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+        </button>
+
+        <button id="btn-share" type="button" class="chip-btn" title="Compartir o convidar parella">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+          </svg>
+          <span class="chip-btn-label">Compartir</span>
+        </button>
+
+        <button id="btn-settings" type="button" class="icon-btn" title="Noms i opcions" aria-label="Configuració">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Local mode banner -->
+    <div id="setup-banner" class="setup-banner hidden">
+      <span>Ara ets en <strong>mode local</strong>. Connecta <strong>Supabase</strong> per sincronitzar-ho en directe entre els dos mòbils.</span>
+      <button id="btn-banner-connect" type="button" class="setup-banner-btn">Connectar</button>
+    </div>
+
+    <!-- Progress track -->
+    <div id="progress-wrap" class="progress-track hidden">
+      <div id="progress-bar" class="progress-fill"></div>
+    </div>
+
+    <!-- Search bar -->
+    <div id="search-wrap" class="search-wrap hidden">
+      <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+      </svg>
+      <input id="search-input" type="text" class="search-input" placeholder="Cerca a la llista..." autocomplete="off" />
+      <button id="btn-clear-search" type="button" class="search-clear hidden" aria-label="Netejar cerca">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Add item composer -->
+    <section class="composer-card">
+      <form id="add-form">
+        <div class="composer-row">
+          <input
+            id="item-input"
+            type="text"
+            class="item-input"
+            placeholder="Què falta a casa? (ex: llet, tomàquets, cafè...)"
+            autocomplete="off"
+            enterkeyhint="done"
+          />
+          <button id="btn-add" type="submit" class="btn-primary">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14"/><path d="M12 5v14"/>
+            </svg>
+            <span class="btn-add-label">Afegir</span>
+          </button>
+        </div>
+
+        <div class="composer-meta">
+          <div class="meta-left">
+            <div class="select-wrap">
+              <select id="category-select" class="select-field" aria-label="Secció"></select>
+              <svg class="select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 9 6 6 6-6"/>
+              </svg>
+            </div>
+
+            <div class="qty-box">
+              <button id="btn-qty-minus" type="button" class="qty-btn" aria-label="Menys">−</button>
+              <input id="qty-input" type="number" class="qty-input" min="1" max="99" value="1" aria-label="Quantitat" />
+              <button id="btn-qty-plus" type="button" class="qty-btn" aria-label="Més">+</button>
+            </div>
+
+            <input id="unit-input" type="text" class="unit-input" placeholder="unitat (opcional)" maxlength="20" aria-label="Unitat" />
+          </div>
+
+          <div id="person-switcher" class="person-switcher"></div>
+        </div>
+      </form>
+      <p id="auto-cat-hint" class="auto-cat-hint hidden"></p>
+    </section>
+
+    <!-- Toolbar -->
+    <div class="toolbar">
+      <div class="filter-bar">
+        <button data-filter="all" type="button" class="filter-pill"></button>
+        <button data-filter="pending" type="button" class="filter-pill"></button>
+        <button data-filter="done" type="button" class="filter-pill"></button>
+      </div>
+      <button id="btn-group-toggle" type="button" class="group-toggle" title="Canviar vista">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+          <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+        </svg>
+        <span id="group-toggle-label">Per secció</span>
+      </button>
+    </div>
+
+    <!-- Main List -->
+    <main id="list-container" class="list-container"></main>
+
+    <!-- Bought clear bar -->
+    <div id="bought-actions" class="bought-bar hidden">
+      <span id="bought-summary" class="bought-summary"></span>
+      <button id="btn-clear-bought" type="button" class="btn-danger-soft">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+        </svg>
+        Esborrar comprats
+      </button>
+    </div>
+
+    <!-- Quick-add habituals -->
+    <section class="habituals-section">
+      <div class="habituals-head">
+        <button id="btn-toggle-habituals" type="button" class="habituals-toggle">
+          <svg id="habituals-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6 6 6-6"/>
+          </svg>
+          Afegir ràpid (habituals)
+        </button>
+        <span class="habituals-hint">1 toc per afegir</span>
+      </div>
+      <div id="habituals-list" class="habituals-grid"></div>
+    </section>
+
+    <footer class="app-footer">
+      <span id="footer-info">Fet amb codi obert + Supabase · </span>
+      <button id="btn-footer-supabase" type="button" class="link-btn">Configurar sincronització</button>
+    </footer>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-msg" class="toast-msg"></span>
+    <button id="toast-undo" type="button" class="toast-undo hidden">Desfer</button>
+  </div>
+
+  <!-- Modal: Connectar Supabase -->
+  <div id="modal-supabase" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 class="modal-title">Sincronització amb Supabase</h2>
+        <button data-close-modal="modal-supabase" type="button" class="icon-btn" aria-label="Tancar">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <form id="supabase-form" class="modal-body">
+        <div id="supabase-status-box" class="callout">
+          Enganxa la <strong>Project URL</strong> i la <strong>Publishable key</strong> (o <code>anon</code> key) del teu projecte de Supabase. Abans, recorda executar el fitxer <code>supabase_setup.sql</code> a l'SQL Editor.
+        </div>
+
+        <div class="field">
+          <label for="sb-url">Project URL</label>
+          <input id="sb-url" type="url" class="input-field mono" placeholder="https://xxxxxxxx.supabase.co" autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="sb-key">Publishable key (o anon key)</label>
+          <input id="sb-key" type="text" class="input-field mono" placeholder="sb_publishable_... o eyJhbGci..." autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="sb-list-code">Codi secret de la vostra llista (mínim 4 caràcters)</label>
+          <div class="inline-action">
+            <input id="sb-list-code" type="text" class="input-field mono" placeholder="compra-k7x2m9p4" autocomplete="off" />
+            <button id="btn-gen-code" type="button" class="btn-secondary">Generar</button>
+          </div>
+        </div>
+
+        <div class="callout" id="sb-error-box" style="display:none;"></div>
+
+        <div class="modal-actions-row">
+          <button id="btn-sb-disconnect" type="button" class="btn-danger-soft hidden">Mode local</button>
+          <button type="submit" id="btn-sb-save" class="btn-primary">Connectar i sincronitzar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Compartir -->
+  <div id="modal-share" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 class="modal-title">Compartir la llista</h2>
+        <button data-close-modal="modal-share" type="button" class="icon-btn" aria-label="Tancar">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="share-invite-block" class="field hidden">
+          <label for="share-invite-url">Enllaç directe per a la teva parella</label>
+          <div class="inline-action">
+            <input id="share-invite-url" type="text" readonly class="input-field mono" />
+            <button id="btn-copy-invite" type="button" class="btn-secondary">Copiar</button>
+          </div>
+          <span style="font-size:0.75rem;color:var(--text-muted);">
+            En obrir aquest enllaç al seu mòbil quedarà connectada a la mateixa llista en directe.
+          </span>
+        </div>
+
+        <div id="share-local-note" class="callout">
+          Connecta <strong>Supabase</strong> per generar un enllaç d'invitació en temps real per a la teva parella.
+        </div>
+
+        <div class="field">
+          <label for="share-text">Text per enviar (pendents)</label>
+          <textarea id="share-text" readonly rows="6" class="textarea-field mono"></textarea>
+        </div>
+        <button id="btn-copy-text" type="button" class="btn-primary btn-full">Copiar llista per WhatsApp</button>
+
+        <hr class="divider" />
+
+        <div class="field">
+          <label>Còpia de seguretat (JSON)</label>
+          <div class="field-row-2">
+            <button id="btn-export-json" type="button" class="btn-secondary">Exportar JSON</button>
+            <label class="btn-secondary file-btn">
+              Importar JSON
+              <input id="input-import-json" type="file" accept="application/json,.json" class="hidden" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Configuració -->
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 class="modal-title">Noms i preferències</h2>
+        <button data-close-modal="modal-settings" type="button" class="icon-btn" aria-label="Tancar">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row-2">
+          <div class="field">
+            <label for="input-name-a">El teu nom</label>
+            <input id="input-name-a" type="text" class="input-field" maxlength="24" />
+          </div>
+          <div class="field">
+            <label for="input-name-b">Nom de la parella</label>
+            <input id="input-name-b" type="text" class="input-field" maxlength="24" />
+          </div>
+        </div>
+        <button id="btn-save-names" type="button" class="btn-primary btn-full">Desar noms</button>
+
+        <hr class="divider" />
+
+        <div class="field">
+          <label>Aspecte</label>
+          <div class="theme-group">
+            <button type="button" data-theme-opt="auto" class="theme-opt">Auto</button>
+            <button type="button" data-theme-opt="light" class="theme-opt">Clar</button>
+            <button type="button" data-theme-opt="dark" class="theme-opt">Fosc</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field">
+          <button id="btn-open-supabase-from-settings" type="button" class="btn-secondary btn-full">Configurar Supabase / codi de llista</button>
+          <button id="btn-reset-demo" type="button" class="btn-secondary btn-full">Afegir productes d'exemple</button>
+          <button id="btn-clear-all" type="button" class="btn-danger-soft" style="width:100%;height:40px;justify-content:center;">Buidar tota la llista</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Editar producte -->
+  <div id="modal-edit" class="modal-backdrop hidden">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 class="modal-title">Editar producte</h2>
+        <button data-close-modal="modal-edit" type="button" class="icon-btn" aria-label="Tancar">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <form id="edit-form" class="modal-body">
+        <input id="edit-id" type="hidden" />
+        <div class="field">
+          <label for="edit-name">Producte</label>
+          <input id="edit-name" type="text" class="input-field" required maxlength="120" />
+        </div>
+        <div class="field-row-2">
+          <div class="field">
+            <label for="edit-qty">Quantitat</label>
+            <input id="edit-qty" type="number" class="input-field" min="1" max="999" required />
+          </div>
+          <div class="field">
+            <label for="edit-unit">Unitat</label>
+            <input id="edit-unit" type="text" class="input-field" maxlength="20" placeholder="kg, bric, paquet..." />
+          </div>
+        </div>
+        <div class="field">
+          <label for="edit-category">Secció</label>
+          <select id="edit-category" class="input-field"></select>
+        </div>
+        <div class="modal-actions-row">
+          <button id="btn-edit-delete" type="button" class="btn-danger-soft">Esborrar</button>
+          <button type="submit" class="btn-primary">Desar canvis</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Supabase JS v2 (UMD global "supabase") -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Configuració del projecte (URL i clau pública) -->
+  <script src="./config.js"></script>
+  <!-- Lògica de l'app -->
+  <script src="./app.js"></script>
+</body>
+</html>
