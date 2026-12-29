@@ -1,4 +1,4 @@
-# La Nostra Compra (PWA + Supabase)
+# Piset SuperCompres (PWA + Supabase)
 
 Aplicació web instal·lable (PWA) i de codi obert per portar la llista de la compra compartida entre dues persones, sincronitzada en temps real amb **Supabase**.
 

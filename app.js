@@ -1754,7 +1754,7 @@
   function buildShareText() {
     const pending = items.filter((i) => !i.bought);
     if (pending.length === 0) return 'La llista de la compra està buida! Ho tenim tot.';
-    const lines = ['🛒 *La Nostra Compra*', ''];
+    const lines = ['🛒 *Piset SuperCompres*', ''];
     for (const cat of CATEGORIES) {
       const catItems = pending.filter((i) => i.category === cat.id);
       if (catItems.length === 0) continue;
@@ -2081,7 +2081,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'la-nostra-compra.json';
+    a.download = 'piset-supercompres.json';
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -1,6 +1,6 @@
 {
-  "name": "La Nostra Compra",
-  "short_name": "La Compra",
+  "name": "Piset SuperCompres",
+  "short_name": "SuperCompres",
   "description": "Llista de la compra compartida i sincronitzada en temps real amb Supabase.",
   "lang": "ca",
   "start_url": "./",
